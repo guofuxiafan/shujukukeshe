@@ -1,0 +1,15 @@
+build/
+.qtcreator/
+*.autogen/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+*.exe
+*.user
+*.pro.user*
+moc_*
+ui_*
+qrc_*
+*.autosave
+Debug/
+Release/
