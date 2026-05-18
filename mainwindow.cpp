@@ -16,6 +16,7 @@
 #include <QSqlError>
 #include <QSqlRecord>
 #include <QFormLayout>
+#include <QSettings>
 #include <algorithm>
 
 MainWindow::MainWindow(QWidget *parent)
@@ -32,6 +33,20 @@ MainWindow::MainWindow(QWidget *parent)
     auto *dbMenu = menuBar->addMenu("数据库");
     auto *connectAction = dbMenu->addAction("连接设置...");
     connect(connectAction, &QAction::triggered, this, &MainWindow::onConnectDB);
+
+    QSettings settings("GroupworkMgmt", "DBConfig");
+    if (settings.contains("db/host")) {
+        bool ok = Database::instance().connect(
+            settings.value("db/host").toString(),
+            settings.value("db/port").toInt(),
+            settings.value("db/dbName").toString(),
+            settings.value("db/user").toString(),
+            settings.value("db/password").toString());
+        if (ok) {
+            Database::instance().initTables();
+            loadCourseList();
+        }
+    }
 }
 
 MainWindow::~MainWindow() {}
@@ -106,16 +121,23 @@ void MainWindow::setupUI() {
 }
 
 void MainWindow::onConnectDB() {
+    QSettings settings("GroupworkMgmt", "DBConfig");
+
     QDialog dlg(this);
     dlg.setWindowTitle("MySQL 连接设置");
     dlg.setMinimumWidth(320);
 
     auto *layout = new QFormLayout(&dlg);
-    auto *hostEdit = new QLineEdit("localhost");
-    auto *portEdit = new QLineEdit("3306");
-    auto *dbNameEdit = new QLineEdit("groupwork_management");
-    auto *userEdit = new QLineEdit("root");
-    auto *passEdit = new QLineEdit;
+    auto *hostEdit = new QLineEdit(
+        settings.value("db/host", "localhost").toString());
+    auto *portEdit = new QLineEdit(
+        settings.value("db/port", "3306").toString());
+    auto *dbNameEdit = new QLineEdit(
+        settings.value("db/dbName", "groupwork_management").toString());
+    auto *userEdit = new QLineEdit(
+        settings.value("db/user", "root").toString());
+    auto *passEdit = new QLineEdit(
+        settings.value("db/password", "").toString());
     passEdit->setEchoMode(QLineEdit::Password);
 
     layout->addRow("主机:", hostEdit);
@@ -133,6 +155,12 @@ void MainWindow::onConnectDB() {
             dbNameEdit->text(), userEdit->text(), passEdit->text());
         if (ok) {
             Database::instance().initTables();
+            settings.setValue("db/host", hostEdit->text());
+            settings.setValue("db/port", portEdit->text());
+            settings.setValue("db/dbName", dbNameEdit->text());
+            settings.setValue("db/user", userEdit->text());
+            settings.setValue("db/password", passEdit->text());
+            settings.sync();
             QMessageBox::information(&dlg, "成功", "数据库连接成功！");
             dlg.accept();
         } else {
