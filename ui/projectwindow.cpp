@@ -9,6 +9,7 @@
 #include "algo/queries.h"
 #include "algo/graphtraversal.h"
 #include "algo/coursetree.h"
+#include <set>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -336,8 +337,8 @@ void ProjectWindow::onEditProject() {
         ProjectDAO::update(*p);
         dlg.accept();
     });
-    delete p;
     if (dlg.exec() == QDialog::Accepted) refreshProjectTree();
+    delete p;
 }
 
 void ProjectWindow::onDeleteProject() {
@@ -466,49 +467,41 @@ void ProjectWindow::onSearchStudent() {
 
 void ProjectWindow::onShowUngrouped() {
     auto projects = ProjectDAO::findByCourseId(m_course.id);
-
-    // Build student-group graph using adjacency list
-    // Map student index to vertex
     auto students = StudentDAO::findByCourseId(m_course.id);
-    int n = (int)students.size();
-    std::map<int, int> studentIdToIdx;
 
-    for (int i = 0; i < n; ++i)
-        studentIdToIdx[students[i].id] = i;
+    if (students.empty()) {
+        m_studentInfoLabel->setText("当前课程没有学生。");
+        return;
+    }
+    if (projects.empty()) {
+        m_studentInfoLabel->setText("当前课程没有项目。");
+        return;
+    }
 
-    GraphTraversal::AdjList graph(n);
-
+    // 按每个项目独立查询：学生对项目A有小组 ≠ 对项目B也有小组
+    QStringList projectResults;
     for (const auto &proj : projects) {
-        auto groups = GroupDAO::findByProjectId(proj.id);
-        for (const auto &g : groups) {
-            auto members = GroupDAO::findMembers(g.id);
-            std::vector<int> memberIndices;
-            for (const auto &m : members) {
-                auto it = studentIdToIdx.find(m.studentId);
-                if (it != studentIdToIdx.end())
-                    memberIndices.push_back(it->second);
-            }
-            for (size_t a = 0; a < memberIndices.size(); ++a) {
-                for (size_t b = a + 1; b < memberIndices.size(); ++b) {
-                    graph[memberIndices[a]].push_back(memberIndices[b]);
-                    graph[memberIndices[b]].push_back(memberIndices[a]);
-                }
-            }
+        auto groupedIds = CourseStudentDAO::findGroupedStudentIds(proj.id);
+        std::set<int> groupedSet(groupedIds.begin(), groupedIds.end());
+
+        QStringList ungroupedNames;
+        for (const auto &s : students) {
+            if (groupedSet.find(s.id) == groupedSet.end())
+                ungroupedNames.append(s.studentId + " " + s.name);
+        }
+
+        if (!ungroupedNames.isEmpty()) {
+            projectResults.append(
+                QString("项目 \"%1\" — 未分组 (%2人): %3")
+                    .arg(proj.name)
+                    .arg(ungroupedNames.size())
+                    .arg(ungroupedNames.join(", ")));
         }
     }
 
-    // Find isolated vertices = students not connected to any group
-    auto isolated = GraphTraversal::findIsolated(graph);
-
-    QStringList result;
-    for (int idx : isolated)
-        result.append(students[idx].studentId + " " + students[idx].name);
-
-    if (result.isEmpty()) {
-        m_studentInfoLabel->setText("所有学生都已加入小组。");
+    if (projectResults.isEmpty()) {
+        m_studentInfoLabel->setText("所有学生在每个项目中都已加入小组。");
     } else {
-        m_studentInfoLabel->setText(
-            "未加入任何小组的学生 (" + QString::number(result.size()) + "人):\n"
-            + result.join(", "));
+        m_studentInfoLabel->setText(projectResults.join("\n"));
     }
 }

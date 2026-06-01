@@ -21,7 +21,6 @@ public:
 private slots:
     void onAddStudent();
     void onRemoveStudent();
-    void onImportByText();
     void onSort();
     void onSearch();
     void onClearAll();
@@ -36,7 +35,6 @@ private:
     QListWidget   *m_studentList;
     QPushButton   *m_addBtn;
     QPushButton   *m_removeBtn;
-    QPushButton   *m_importBtn;
     QPushButton   *m_sortBtn;
     QPushButton   *m_clearAllBtn;
     QLineEdit     *m_searchBox;

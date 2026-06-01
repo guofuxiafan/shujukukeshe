@@ -2,14 +2,14 @@
 #include "dao/studentdao.h"
 #include "dao/coursestudentdao.h"
 #include "algo/queries.h"
+#include "db/database.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFormLayout>
 #include <QMessageBox>
 #include <QInputDialog>
-#include <QTextEdit>
-#include <QGroupBox>
 #include <QLabel>
+#include <QSqlQuery>
 #include <algorithm>
 
 StudentDialog::StudentDialog(int courseId, QWidget *parent)
@@ -77,12 +77,10 @@ void StudentDialog::setupStudentManagement(int courseId) {
     auto *toolbar = new QHBoxLayout;
     m_addBtn = new QPushButton("添加学生");
     m_removeBtn = new QPushButton("移除所选");
-    m_importBtn = new QPushButton("文本导入");
     m_sortBtn = new QPushButton("排序");
     m_clearAllBtn = new QPushButton("一键清空");
     toolbar->addWidget(m_addBtn);
     toolbar->addWidget(m_removeBtn);
-    toolbar->addWidget(m_importBtn);
     toolbar->addWidget(m_sortBtn);
     toolbar->addWidget(m_clearAllBtn);
     toolbar->addStretch();
@@ -101,7 +99,6 @@ void StudentDialog::setupStudentManagement(int courseId) {
 
     connect(m_addBtn, &QPushButton::clicked, this, &StudentDialog::onAddStudent);
     connect(m_removeBtn, &QPushButton::clicked, this, &StudentDialog::onRemoveStudent);
-    connect(m_importBtn, &QPushButton::clicked, this, &StudentDialog::onImportByText);
     connect(m_sortBtn, &QPushButton::clicked, this, &StudentDialog::onSort);
     connect(m_searchBox, &QLineEdit::returnPressed, this, &StudentDialog::onSearch);
     connect(m_clearAllBtn, &QPushButton::clicked, this, &StudentDialog::onClearAll);
@@ -122,17 +119,101 @@ void StudentDialog::refreshStudentList() {
 }
 
 void StudentDialog::onAddStudent() {
-    StudentDialog dlg(Student(), this);
-    if (dlg.exec() == QDialog::Accepted) {
-        Student s = dlg.getStudent();
-        StudentDAO::insert(s);
-        auto *found = StudentDAO::findByStudentId(s.studentId);
-        if (found) {
-            CourseStudentDAO::addStudentToCourse(m_courseId, found->id);
-            delete found;
-        }
-        refreshStudentList();
+    QSqlQuery q(Database::instance().db());
+    q.prepare(
+        "SELECT id, student_id, name, class_name FROM students "
+        "WHERE id NOT IN (SELECT student_id FROM course_students WHERE course_id = ?) "
+        "ORDER BY student_id");
+    q.addBindValue(m_courseId);
+    q.exec();
+
+    std::vector<Student> available;
+    while (q.next()) {
+        Student s;
+        s.id = q.value(0).toInt();
+        s.studentId = q.value(1).toString();
+        s.name = q.value(2).toString();
+        s.className = q.value(3).toString();
+        available.push_back(s);
     }
+
+    if (available.empty()) {
+        QMessageBox::information(this, "提示", "所有学生已加入该课程。");
+        return;
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("添加学生到课程");
+    dlg.setMinimumSize(450, 420);
+    auto *layout = new QVBoxLayout(&dlg);
+
+    auto *searchEdit = new QLineEdit;
+    searchEdit->setPlaceholderText("搜索学号或姓名...");
+    layout->addWidget(searchEdit);
+
+    auto *list = new QListWidget;
+    std::vector<QListWidgetItem*> allItems;
+    for (const auto &s : available) {
+        auto *item = new QListWidgetItem(
+            QString("%1 %2 (%3)").arg(s.studentId, s.name, s.className));
+        item->setData(Qt::UserRole, s.id);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(Qt::Unchecked);
+        list->addItem(item);
+        allItems.push_back(item);
+    }
+    layout->addWidget(list);
+
+    auto *bottomLayout = new QHBoxLayout;
+    auto *selectAllBtn = new QPushButton("全选");
+    auto *deselectAllBtn = new QPushButton("取消全选");
+    auto *okBtn = new QPushButton("确定");
+    auto *cancelBtn = new QPushButton("取消");
+    okBtn->setDefault(true);
+    bottomLayout->addWidget(selectAllBtn);
+    bottomLayout->addWidget(deselectAllBtn);
+    bottomLayout->addStretch();
+    bottomLayout->addWidget(okBtn);
+    bottomLayout->addWidget(cancelBtn);
+    layout->addLayout(bottomLayout);
+
+    connect(searchEdit, &QLineEdit::textChanged, [list, &allItems](const QString &kw) {
+        for (auto *item : allItems) {
+            item->setHidden(!kw.isEmpty() && !item->text().contains(kw, Qt::CaseInsensitive));
+        }
+    });
+
+    connect(selectAllBtn, &QPushButton::clicked, [list, &allItems]() {
+        for (int i = 0; i < list->count(); ++i) {
+            auto *item = list->item(i);
+            if (!item->isHidden())
+                item->setCheckState(Qt::Checked);
+        }
+    });
+
+    connect(deselectAllBtn, &QPushButton::clicked, [list]() {
+        for (int i = 0; i < list->count(); ++i)
+            list->item(i)->setCheckState(Qt::Unchecked);
+    });
+
+    connect(okBtn, &QPushButton::clicked, [&dlg, list, this]() {
+        int count = 0;
+        for (int i = 0; i < list->count(); ++i) {
+            auto *item = list->item(i);
+            if (item->checkState() == Qt::Checked) {
+                CourseStudentDAO::addStudentToCourse(m_courseId,
+                    item->data(Qt::UserRole).toInt());
+                count++;
+            }
+        }
+        if (count > 0)
+            refreshStudentList();
+        dlg.accept();
+    });
+
+    connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+
+    dlg.exec();
 }
 
 void StudentDialog::onRemoveStudent() {
@@ -141,40 +222,6 @@ void StudentDialog::onRemoveStudent() {
     int studentId = item->data(Qt::UserRole).toInt();
     CourseStudentDAO::removeStudentFromCourse(m_courseId, studentId);
     refreshStudentList();
-}
-
-void StudentDialog::onImportByText() {
-    QDialog dlg(this);
-    dlg.setWindowTitle("文本导入学生");
-    dlg.setMinimumSize(400, 300);
-    auto *layout = new QVBoxLayout(&dlg);
-    auto *label = new QLabel("每行一个学生，格式: 学号,姓名,班级");
-    auto *edit = new QTextEdit;
-    auto *btn = new QPushButton("导入");
-    layout->addWidget(label);
-    layout->addWidget(edit);
-    layout->addWidget(btn);
-
-    connect(btn, &QPushButton::clicked, [&]() {
-        QString text = edit->toPlainText().trimmed();
-        for (const QString &line : text.split('\n')) {
-            QStringList parts = line.trimmed().split(',');
-            if (parts.size() < 2) continue;
-            Student s;
-            s.studentId = parts[0].trimmed();
-            s.name = parts[1].trimmed();
-            s.className = parts.size() > 2 ? parts[2].trimmed() : "";
-            StudentDAO::insert(s);
-            auto *found = StudentDAO::findByStudentId(s.studentId);
-            if (found) {
-                CourseStudentDAO::addStudentToCourse(m_courseId, found->id);
-                delete found;
-            }
-        }
-        dlg.accept();
-        refreshStudentList();
-    });
-    dlg.exec();
 }
 
 void StudentDialog::onSort() {
